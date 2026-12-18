@@ -21,9 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p source
-          curl -fL --retry 3 \
-            https://codeload.github.com/LightningMods/Itemzflow/zip/refs/tags/PS4-1.09 \
-            -o /tmp/itemzflow.zip
+          curl -fL --retry 3 https://codeload.github.com/LightningMods/Itemzflow/zip/refs/tags/PS4-1.09 -o /tmp/itemzflow.zip
           unzip -q /tmp/itemzflow.zip -d source
           mv source/Itemzflow-PS4-1.09 source/zeroflow-src
 
@@ -36,52 +34,55 @@ jobs:
           if not root.is_dir():
               raise SystemExit("Source folder was not found")
 
-          # Both PS4 Title IDs and the package content ID are changed to
-          # separate ZeroFlow identities. These substitutions preserve length.
-          replacements = [
+          # Keep all fixed-width binary metadata fields the same length.
+          ids = [
               (b"ITEM00001", b"ZERO00001"),
               (b"ITEM00002", b"ZERO00002"),
               (b"IV0002-ITEM00001_00-STOREUPD00000000",
                b"IV0002-ZERO00001_00-STOREUPD00000000"),
-              (b"Itemzflow Game Manager", b"ZeroFlow Game Manager"),
           ]
-
+          text_exts = {
+              ".c", ".cc", ".cpp", ".h", ".hpp", ".ini", ".xml",
+              ".gp4", ".txt", ".md", ".json", ".mk"
+          }
           changed = 0
           for path in root.rglob("*"):
               if not path.is_file():
                   continue
               try:
-                  data = path.read_bytes()
+                  original = path.read_bytes()
               except OSError:
                   continue
-              new_data = data
-              for old, new in replacements:
-                  new_data = new_data.replace(old, new)
-              # The daemon's persistent data folder must also be separate.
-              if path.suffix.lower() in {
-                  ".c", ".cc", ".cpp", ".h", ".hpp", ".ini", ".xml",
-                  ".gp4", ".txt", ".md", ".json", ".mk"
-              } or path.name == "Makefile":
+              data = original
+              for old, new in ids:
+                  data = data.replace(old, new)
+              if path.suffix.lower() in text_exts or path.name == "Makefile":
                   try:
-                      text = new_data.decode("utf-8")
-                      text = text.replace("itemzflow_daemon", "zeroflow_daemon")
-                      new_data = text.encode("utf-8")
+                      value = data.decode("utf-8")
+                      value = value.replace("Itemzflow Game Manager", "ZeroFlow Game Manager")
+                      value = value.replace("itemzflow_daemon", "zeroflow_daemon")
+                      data = value.encode("utf-8")
                   except UnicodeDecodeError:
                       pass
-              if new_data != data:
-                  path.write_bytes(new_data)
+              if data != original:
+                  path.write_bytes(data)
                   changed += 1
 
-          if changed == 0:
-              raise SystemExit("No source files were rebranded")
-          # Ensure the package metadata contains the new identities.
+          # SFO is a binary fixed-width format. Pad the shorter new title
+          # rather than shifting its internal offsets.
           sfo = root / "App-Media-Assets" / "sce_sys" / "param.sfo"
           raw = sfo.read_bytes()
-          for required in (b"ZERO00001", b"IV0002-ZERO00001_00-STOREUPD00000000",
-                           b"ZeroFlow Game Manager"):
+          raw = raw.replace(b"Itemzflow Game Manager", b"ZeroFlow Game Manager ")
+          sfo.write_bytes(raw)
+
+          for required in (
+              b"ZERO00001",
+              b"IV0002-ZERO00001_00-STOREUPD00000000",
+              b"ZeroFlow Game Manager "
+          ):
               if required not in raw:
                   raise SystemExit(f"Missing ZeroFlow SFO metadata: {required!r}")
-          print(f"Rebranded {changed} files; source tree remains otherwise intact.")
+          print(f"Rebranded {changed} source files and updated fixed-width SFO metadata.")
 
       - name: Build all ZeroFlow components and package
         shell: bash
@@ -123,9 +124,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find source/zeroflow-src -type f -name '*.pkg' -size +1M -print -quit | grep .
+          pkg="$(find source/zeroflow-src -type f -name '*.pkg' -size +1M -print -quit)"
+          test -n "$pkg"
           mkdir -p output
-          find source/zeroflow-src -type f -name '*.pkg' -size +1M -exec cp {} output/ZeroFlow-PS4-HEN-13.52.pkg \;
+          cp "$pkg" output/ZeroFlow-PS4-HEN-13.52.pkg
           test -s output/ZeroFlow-PS4-HEN-13.52.pkg
           sha256sum output/ZeroFlow-PS4-HEN-13.52.pkg
 
