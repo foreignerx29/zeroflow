@@ -1,0 +1,20 @@
+# Template only: adapt compiler, linker flags, libraries and packaging
+# commands to the exact PS4 homebrew SDK/toolchain you install.
+#
+# Do not run this unchanged and assume it creates a valid PS4 PKG.
+
+APP_NAME := ZeroFlow
+SOURCE := src/main.cpp
+OUTPUT := $(APP_NAME).elf
+
+# Set these in your environment after installing a compatible SDK.
+PS4_CXX ?= orbis-clang++
+PS4_CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
+PS4_LDFLAGS ?=
+
+.PHONY: all clean
+all:
+	$(PS4_CXX) $(PS4_CXXFLAGS) $(SOURCE) -o $(OUTPUT) $(PS4_LDFLAGS)
+
+clean:
+	rm -f $(OUTPUT) $(APP_NAME).elf $(APP_NAME).self $(APP_NAME).pkg
