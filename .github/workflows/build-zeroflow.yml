@@ -247,7 +247,7 @@ jobs:
         # but give this independently built package its own application identity.
         replacements = [
             ("APOL00004", "ZERO00001"),
-            ("IV0000-APOL00004_00-APOLLO0000000PS4", "IV0000-ZERO00001_00-ZEROFLOW000000PS4"),
+            ("IV0000-APOL00004_00-APOLLO0000000PS4", "IV0000-ZERO00001_00-ZEROFLOW00000PS4"),
             ("Apollo Save Tool", "ZeroFlow Recovery"),
             ('"APOLLO"', '"ZEROFLOW"'),
             ("APOLLO_SETTING_PATH", "ZEROFLOW_SETTING_PATH"),
@@ -271,7 +271,7 @@ jobs:
         s = m.read_text()
         s = re.sub(r"^TITLE\s*:=.*$", "TITLE       := ZeroFlow Recovery", s, flags=re.M)
         s = re.sub(r"^TITLE_ID\s*:=.*$", "TITLE_ID    := ZERO00001", s, flags=re.M)
-        s = re.sub(r"^CONTENT_ID\s*:=.*$", "CONTENT_ID  := IV0000-ZERO00001_00-ZEROFLOW000000PS4", s, flags=re.M)
+        s = re.sub(r"^CONTENT_ID\s*:=.*$", "CONTENT_ID  := IV0000-ZERO00001_00-ZEROFLOW00000PS4", s, flags=re.M)
         m.write_text(s)
         print("ZeroFlow package identity configured.")
         PY
@@ -281,9 +281,9 @@ jobs:
       run: |
         set -euo pipefail
         make
-        test -s IV0000-ZERO00001_00-ZEROFLOW000000PS4.pkg
+        test -s IV0000-ZERO00001_00-ZEROFLOW00000PS4.pkg
         mkdir -p ../output
-        cp IV0000-ZERO00001_00-ZEROFLOW000000PS4.pkg ../output/ZeroFlow-PS4-HEN-13.52.pkg
+        cp IV0000-ZERO00001_00-ZEROFLOW00000PS4.pkg ../output/ZeroFlow-PS4-HEN-13.52.pkg
         sha256sum ../output/ZeroFlow-PS4-HEN-13.52.pkg
 
     - name: Upload ZeroFlow PKG
