@@ -1,0 +1,138 @@
+name: Build ZeroFlow PS4 PKG
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - zeroflow-build
+    paths:
+      - .github/workflows/build-zeroflow.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Download ItemzFlow 1.09 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source
+          curl -fL --retry 3 \
+            https://codeload.github.com/LightningMods/Itemzflow/zip/refs/tags/PS4-1.09 \
+            -o /tmp/itemzflow.zip
+          unzip -q /tmp/itemzflow.zip -d source
+          mv source/Itemzflow-PS4-1.09 source/zeroflow-src
+
+      - name: Rebrand source as ZeroFlow
+        shell: python
+        run: |
+          from pathlib import Path
+
+          root = Path("source/zeroflow-src")
+          if not root.is_dir():
+              raise SystemExit("Source folder was not found")
+
+          # Both PS4 Title IDs and the package content ID are changed to
+          # separate ZeroFlow identities. These substitutions preserve length.
+          replacements = [
+              (b"ITEM00001", b"ZERO00001"),
+              (b"ITEM00002", b"ZERO00002"),
+              (b"IV0002-ITEM00001_00-STOREUPD00000000",
+               b"IV0002-ZERO00001_00-STOREUPD00000000"),
+              (b"Itemzflow Game Manager", b"ZeroFlow Game Manager"),
+          ]
+
+          changed = 0
+          for path in root.rglob("*"):
+              if not path.is_file():
+                  continue
+              try:
+                  data = path.read_bytes()
+              except OSError:
+                  continue
+              new_data = data
+              for old, new in replacements:
+                  new_data = new_data.replace(old, new)
+              # The daemon's persistent data folder must also be separate.
+              if path.suffix.lower() in {
+                  ".c", ".cc", ".cpp", ".h", ".hpp", ".ini", ".xml",
+                  ".gp4", ".txt", ".md", ".json", ".mk"
+              } or path.name == "Makefile":
+                  try:
+                      text = new_data.decode("utf-8")
+                      text = text.replace("itemzflow_daemon", "zeroflow_daemon")
+                      new_data = text.encode("utf-8")
+                  except UnicodeDecodeError:
+                      pass
+              if new_data != data:
+                  path.write_bytes(new_data)
+                  changed += 1
+
+          if changed == 0:
+              raise SystemExit("No source files were rebranded")
+          # Ensure the package metadata contains the new identities.
+          sfo = root / "App-Media-Assets" / "sce_sys" / "param.sfo"
+          raw = sfo.read_bytes()
+          for required in (b"ZERO00001", b"IV0002-ZERO00001_00-STOREUPD00000000",
+                           b"ZeroFlow Game Manager"):
+              if required not in raw:
+                  raise SystemExit(f"Missing ZeroFlow SFO metadata: {required!r}")
+          print(f"Rebranded {changed} files; source tree remains otherwise intact.")
+
+      - name: Build all ZeroFlow components and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull orbisdev/orbisdev:latest
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/source/zeroflow-src:/work" \
+            -w /work \
+            orbisdev/orbisdev:latest \
+            sh -lc '
+              set -eu
+              apk add --no-cache make python2 bash
+              export ORBISDEV=/usr/local/orbisdev
+              export PATH="$ORBISDEV/bin:$PATH"
+
+              make -C external/taglib -j2
+              make -C external/taglib install
+              make -C external/libdumper -j2
+              make -C external/libdumper install
+              make -C external/libfuse -j2
+              make -C external/libfuse install
+
+              make -C itemz-loader -j2
+              make -C itemz-loader oelf
+              make -C itemz-loader eboot
+
+              make -C itemz-daemon -j2
+              make -C itemz-daemon oelf
+              make -C itemz-daemon eboot
+
+              make -C itemzflow -j2
+              make -C itemzflow oelf
+              make -C itemzflow eboot
+              make -C itemzflow pkg_build
+            '
+
+      - name: Verify generated PKG
+        shell: bash
+        run: |
+          set -euo pipefail
+          find source/zeroflow-src -type f -name '*.pkg' -size +1M -print -quit | grep .
+          mkdir -p output
+          find source/zeroflow-src -type f -name '*.pkg' -size +1M -exec cp {} output/ZeroFlow-PS4-HEN-13.52.pkg \;
+          test -s output/ZeroFlow-PS4-HEN-13.52.pkg
+          sha256sum output/ZeroFlow-PS4-HEN-13.52.pkg
+
+      - name: Upload ZeroFlow PKG
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroFlow-PS4-HEN-13.52
+          path: output/ZeroFlow-PS4-HEN-13.52.pkg
+          if-no-files-found: error
+          retention-days: 14
