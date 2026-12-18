@@ -112,39 +112,41 @@ jobs:
 
           # Fix missing standard C++ includes in the OrbisDev user_mem.h SDK header.
           python3 - <<'PY'
+          import re
           from pathlib import Path
           header = Path("/usr/local/orbisdev/usr/include/user_mem.h")
           if not header.is_file():
               raise SystemExit(f"Required SDK header not found: {header}")
           data = header.read_text()
-          # The bundled SDK image has a malformed header: its closing #endif
-          # has no matching opening guard. Add the missing guard before compiling.
-          depth = 0
-          minimum = 0
-          for line in data.splitlines():
-              directive = line.lstrip()
-              if directive.startswith(("#if ", "#ifdef ", "#ifndef ")):
-                  depth += 1
-              elif directive.startswith("#endif"):
-                  depth -= 1
-                  minimum = min(minimum, depth)
+          # Count every valid conditional directive, including tabs and spacing.
+          def counts(source):
+              depth = 0
+              minimum = 0
+              for line in source.splitlines():
+                  match = re.match(r"^\\s*#\\s*(if|ifdef|ifndef|endif)\\b", line)
+                  if not match:
+                      continue
+                  if match.group(1) == "endif":
+                      depth -= 1
+                      minimum = min(minimum, depth)
+                  else:
+                      depth += 1
+              return depth, minimum
+          depth, minimum = counts(data)
           if minimum < 0:
-              data = "#ifndef _USER_MEM_H\\n#define _USER_MEM_H\\n" + data
-          additions = "#include <cstddef>\\n#include <new>\\n"
+              data = ("#if 1\\n" * (-minimum)) + data
+          depth, minimum = counts(data)
+          if minimum < 0:
+              raise SystemExit("Could not repair unmatched #endif directives in user_mem.h")
+          if depth > 0:
+              data += ("\\n#endif\\n" * depth)
           if "#include <cstddef>" not in data:
-              data = additions + data
+              data = "#include <cstddef>\\n#include <new>\\n" + data
           header.write_text(data)
-          # Fail early if the preprocessor conditionals remain unbalanced.
-          depth = 0
-          for line in data.splitlines():
-              directive = line.lstrip()
-              if directive.startswith(("#if ", "#ifdef ", "#ifndef ")):
-                  depth += 1
-              elif directive.startswith("#endif"):
-                  depth -= 1
-          if depth != 0:
-              raise SystemExit(f"user_mem.h has unbalanced preprocessor guards: {depth}")
-          print("Repaired user_mem.h guard and added required C++ declarations.")
+          final_depth, final_minimum = counts(data)
+          if final_depth != 0 or final_minimum < 0:
+              raise SystemExit(f"user_mem.h remains unbalanced: depth={final_depth}, minimum={final_minimum}")
+          print("Repaired user_mem.h conditional guards and added C++ declarations.")
           PY
 
           make -C source/zeroflow-src/external/taglib -j2
