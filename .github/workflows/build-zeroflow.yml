@@ -141,10 +141,13 @@ jobs:
           if depth > 0:
               data += ("\n#endif\n" * depth)
           # The SDK header is included by both C and C++ translation units.
-          # Keep C++ standard-library headers out of C compilation.
-          data = data.replace("#include <cstddef>", "#ifdef __cplusplus\n#include <cstddef>\n#include <new>\n#endif")
+          # Remove any broken/unconditional copy first, then add the C++ headers
+          # inside a guard so C files never parse the C++ standard library.
           data = data.replace("#include <new>", "")
-          data = data.replace("#ifdef __cplusplus\n\n#endif", "")
+          data = data.replace("#include <cstddef>", "")
+          guard = "#ifdef __cplusplus\n#include <cstddef>\n#include <new>\n#endif"
+          if guard not in data:
+              data = guard + "\n" + data
           header.write_text(data)
           final_depth, final_minimum = counts(data)
           if final_depth != 0 or final_minimum < 0:
