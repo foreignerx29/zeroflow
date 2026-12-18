@@ -21,7 +21,17 @@ jobs:
       - name: Install build utilities
         shell: sh
         run: |
-          apk add --no-cache bash curl unzip python3 make python2
+          apk add --no-cache bash curl unzip python3 make build-base zlib-dev openssl-dev bzip2-dev readline-dev sqlite-dev
+          # Alpine no longer ships Python 2. Build the legacy interpreter required by the PS4 SDK.
+          cd /tmp
+          curl -fL --retry 3 https://www.python.org/ftp/python/2.7.18/Python-2.7.18.tgz -o Python-2.7.18.tgz
+          tar -xzf Python-2.7.18.tgz
+          cd Python-2.7.18
+          ./configure --prefix=/usr/local/python2 --enable-unicode=ucs4
+          make -j2
+          make install
+          ln -sf /usr/local/python2/bin/python2.7 /usr/local/bin/python2
+          python2 --version
 
       - name: Download ItemzFlow source
         shell: bash
