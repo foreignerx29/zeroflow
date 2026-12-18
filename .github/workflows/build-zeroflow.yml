@@ -1,195 +1,295 @@
-name: Build ZeroFlow PS4 PKG
+name: Build ZeroFlow Recovery PKG
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - zeroflow-build
     paths:
       - .github/workflows/build-zeroflow.yml
-
-permissions:
-  contents: read
+  workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    container:
-      image: orbisdev/orbisdev:latest
-    timeout-minutes: 90
+  build_pkg:
+    runs-on: ubuntu-22.04
     steps:
-      - name: Install build utilities
-        shell: sh
-        run: |
-          apk add --no-cache bash curl unzip python3 make build-base zlib-dev openssl-dev bzip2-dev readline-dev sqlite-dev
-          # Alpine no longer ships Python 2. Build the legacy interpreter required by the PS4 SDK.
-          cd /tmp
-          curl -fL --retry 3 https://www.python.org/ftp/python/2.7.18/Python-2.7.18.tgz -o Python-2.7.18.tgz
-          tar -xzf Python-2.7.18.tgz
-          cd Python-2.7.18
-          ./configure --prefix=/usr/local/python2 --enable-unicode=ucs4
-          make -j2
-          make install
-          ln -sf /usr/local/python2/bin/python2.7 /usr/local/bin/python2
-          python2 --version
 
-      - name: Download ItemzFlow source
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p source
-          curl -fL --retry 3 https://codeload.github.com/LightningMods/Itemzflow/zip/refs/heads/main -o /tmp/itemzflow.zip
-          unzip -q /tmp/itemzflow.zip -d source
-          src="$(find source -mindepth 1 -maxdepth 1 -type d -name 'Itemzflow-*' -print -quit)"
-          test -n "$src"
-          mv "$src" source/zeroflow-src
+    - name: Checkout Apollo recovery engine source
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/apollo-ps4
+        path: apollo
 
-      - name: Rebrand source as ZeroFlow
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
+    - name: Set env vars
+      run: |
+        echo "llvm_ver=12.0" >> $GITHUB_ENV
+        echo "sha_name=$(echo ${GITHUB_SHA} | cut -c1-8)" >> $GITHUB_ENV
+        echo "sdl_path=SDL-PS4" >> $GITHUB_ENV
+        echo "curl_path=oosdk_libraries/curl-7.64.1" >> $GITHUB_ENV
+        echo "OO_PS4_TOOLCHAIN=${GITHUB_WORKSPACE}/OpenOrbis/PS4Toolchain" >> $GITHUB_ENV
 
-          root = Path("source/zeroflow-src")
-          if not root.is_dir():
-              raise SystemExit("Source folder was not found")
+    - name: Cache OpenOrbis Toolchain
+      id: cache-oosdk
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.OO_PS4_TOOLCHAIN }}
+        key: ${{ runner.os }}-oosdk-llvm-${{ env.llvm_ver }}
 
-          ids = [
-              (b"ITEM00001", b"ZERO00001"),
-              (b"ITEM00002", b"ZERO00002"),
-              (b"IV0002-ITEM00001_00-STOREUPD00000000",
-               b"IV0002-ZERO00001_00-STOREUPD00000000"),
-          ]
-          text_exts = {
-              ".c", ".cc", ".cpp", ".h", ".hpp", ".ini", ".xml",
-              ".gp4", ".txt", ".md", ".json", ".mk"
-          }
-          changed = 0
-          for path in root.rglob("*"):
-              if not path.is_file():
-                  continue
-              try:
-                  original = path.read_bytes()
-              except OSError:
-                  continue
-              data = original
-              for old, new in ids:
-                  data = data.replace(old, new)
-              if path.suffix.lower() in text_exts or path.name == "Makefile":
-                  try:
-                      value = data.decode("utf-8")
-                      value = value.replace("Itemzflow Game Manager", "ZeroFlow Game Manager")
-                      value = value.replace("itemzflow_daemon", "zeroflow_daemon")
-                      data = value.encode("utf-8")
-                  except UnicodeDecodeError:
-                      pass
-              if data != original:
-                  path.write_bytes(data)
-                  changed += 1
+    # temporary release until 0.53 is released
+    - name: Download OpenOrbis Toolchain
+      run: curl -sL https://github.com/illusion0001/OpenOrbis-PS4-Toolchain/releases/download/0.0.1.416/toolchain.tar.gz | tar xz -C ./
 
-          sfo = root / "App-Media-Assets" / "sce_sys" / "param.sfo"
-          raw = sfo.read_bytes()
-          raw = raw.replace(b"Itemzflow Game Manager", b"ZeroFlow Game Manager ")
-          sfo.write_bytes(raw)
+    - name: Download mbedTLS
+      run: curl -sL "https://src.fedoraproject.org/repo/pkgs/mbedtls/mbedtls-2.16.12.tar.gz/sha512/8d96d8cd906cc0999134320e4e1f550631426d166eab5da6e65469ee7286093810fcc6ac4bd5500ee55972d159f8bef7f9e53245f7f0eec72f72c35265b4313b/mbedtls-2.16.12.tar.gz" | tar xz -C ./
 
-          for required in (
-              b"ZERO00001",
-              b"IV0002-ZERO00001_00-STOREUPD00000000",
-              b"ZeroFlow Game Manager "
-          ):
-              if required not in raw:
-                  raise SystemExit(f"Missing ZeroFlow SFO metadata: {required!r}")
-          print(f"Rebranded {changed} source files.")
-          PY
+    - name: Checkout oosdk_libraries
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/oosdk_libraries
+        path: oosdk_libraries
 
-      - name: Build libraries, loader, daemon, application and PKG
-        shell: bash
-        run: |
-          set -euo pipefail
-          export ORBISDEV=/usr/local/orbisdev
-          export PATH="$ORBISDEV/bin:$PATH"
+    - name: Copy makerules
+      run: cp oosdk_libraries/build_rules.mk OpenOrbis/PS4Toolchain/build_rules.mk
 
-          # Fix missing standard C++ includes in the OrbisDev user_mem.h SDK header.
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-          header = Path("/usr/local/orbisdev/usr/include/user_mem.h")
-          if not header.is_file():
-              raise SystemExit(f"Required SDK header not found: {header}")
-          data = header.read_text()
-          # Count every valid conditional directive, including tabs and spacing.
-          def counts(source):
-              depth = 0
-              minimum = 0
-              for line in source.splitlines():
-                  match = re.match(r"^\s*#\s*(if|ifdef|ifndef|endif)\b", line)
-                  if not match:
-                      continue
-                  if match.group(1) == "endif":
-                      depth -= 1
-                      minimum = min(minimum, depth)
-                  else:
-                      depth += 1
-              return depth, minimum
-          depth, minimum = counts(data)
-          if minimum < 0:
-              data = ("#if 1\n" * (-minimum)) + data
-          depth, minimum = counts(data)
-          if minimum < 0:
-              raise SystemExit("Could not repair unmatched #endif directives in user_mem.h")
-          if depth > 0:
-              data += ("\n#endif\n" * depth)
-          # The SDK header is included by both C and C++ translation units.
-          # Remove any broken/unconditional copy first, then add the C++ headers
-          # inside a guard so C files never parse the C++ standard library.
-          data = data.replace("#include <new>", "")
-          data = data.replace("#include <cstddef>", "")
-          guard = "#ifdef __cplusplus\n#include <cstddef>\n#include <new>\n#endif"
-          if guard not in data:
-              data = guard + "\n" + data
-          header.write_text(data)
-          final_depth, final_minimum = counts(data)
-          if final_depth != 0 or final_minimum < 0:
-              raise SystemExit(f"user_mem.h remains unbalanced: depth={final_depth}, minimum={final_minimum}")
-          print("Repaired user_mem.h conditional guards and added C++ declarations.")
-          PY
+    - name: TEMP def update
+      run: |
+        curl https://raw.githubusercontent.com/OpenOrbis/OpenOrbis-PS4-Toolchain/master/include/orbis/UserService.h > OpenOrbis/PS4Toolchain/include/orbis/UserService.h
+        curl https://raw.githubusercontent.com/OpenOrbis/OpenOrbis-PS4-Toolchain/master/include/orbis/_types/user.h > OpenOrbis/PS4Toolchain/include/orbis/_types/user.h
 
-          make -C source/zeroflow-src/external/taglib -j2
-          make -C source/zeroflow-src/external/taglib install
-          make -C source/zeroflow-src/external/libdumper -j2
-          make -C source/zeroflow-src/external/libdumper install
-          make -C source/zeroflow-src/external/libfuse -j2
-          make -C source/zeroflow-src/external/libfuse install
+    - name: Checkout dbglogger
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/dbglogger
+        path: dbglogger
 
-          make -C source/zeroflow-src/itemz-loader -j2
-          make -C source/zeroflow-src/itemz-loader oelf
-          make -C source/zeroflow-src/itemz-loader eboot
+    - name: Checkout apollo-lib
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/apollo-lib
+        path: apollo-lib
 
-          make -C source/zeroflow-src/itemz-daemon -j2
-          make -C source/zeroflow-src/itemz-daemon oelf
-          make -C source/zeroflow-src/itemz-daemon eboot
+    - name: Checkout SQLite
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/libSQLite-ps4
+        path: libSQLite-ps4
 
-          make -C source/zeroflow-src/itemzflow -j2
-          make -C source/zeroflow-src/itemzflow oelf
-          make -C source/zeroflow-src/itemzflow eboot
-          make -C source/zeroflow-src/itemzflow pkg_build
+    - name: Checkout SDL-PS4
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/SDL-PS4
+        path: ${{ env.sdl_path }}
+        ref: ps4
 
-      - name: Verify generated PKG
-        shell: bash
-        run: |
-          set -euo pipefail
-          pkg="$(find source/zeroflow-src -type f -name '*.pkg' -size +1M -print -quit)"
-          test -n "$pkg"
-          mkdir -p output
-          cp "$pkg" output/ZeroFlow-PS4-HEN-13.52.pkg
-          test -s output/ZeroFlow-PS4-HEN-13.52.pkg
-          sha256sum output/ZeroFlow-PS4-HEN-13.52.pkg
+    - name: Checkout mxml
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/mxml
+        path: mxml
 
-      - name: Upload ZeroFlow PKG
-        uses: actions/upload-artifact@v4
-        with:
-          name: ZeroFlow-PS4-HEN-13.52
-          path: output/ZeroFlow-PS4-HEN-13.52.pkg
-          if-no-files-found: error
-          retention-days: 14
+    - name: Checkout libunrar
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/libunrar-ps3
+        path: libunrar-ps3
+
+    - name: Checkout libun7zip
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/libun7zip
+        path: libun7zip
+
+    - name: Checkout libjbc
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/ps4-libjbc
+        path: ps4-libjbc
+
+    - name: Checkout libs3m
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/s3mplay
+        path: s3mplay
+
+    - name: Checkout mini18n
+      uses: actions/checkout@v4
+      with:
+        repository: bucanero/mini18n
+        path: mini18n
+
+    - name: Cache LLVM and Clang
+      id: cache-llvm
+      uses: actions/cache@v4
+      with:
+        path: ./llvm
+        key: llvm-${{ env.llvm_ver }}
+
+    - name: Install LLVM and Clang
+      uses: KyleMayes/install-llvm-action@v1
+      with:
+        version: ${{ env.llvm_ver }}
+        cached: ${{ steps.cache-llvm.outputs.cache-hit }}
+
+    - name: Install zlib
+      working-directory: oosdk_libraries/zlib_partial
+      run: make install
+
+    - name: Install libzip
+      working-directory: oosdk_libraries/libzip-1.9.2
+      run: |
+        cmake --toolchain ../../SDL-PS4/cmake/openorbis.cmake -DBUILD_SHARED=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF -DBUILD_DOC=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF -DENABLE_MBEDTLS=OFF .
+        make
+        cp zipconf.h ${OO_PS4_TOOLCHAIN}/include/zipconf.h
+        cp lib/zip.h ${OO_PS4_TOOLCHAIN}/include/zip.h
+        cp lib/libzip.a ${OO_PS4_TOOLCHAIN}/lib/libzip.a
+
+    - name: Install mbedTLS library
+      working-directory: mbedtls-2.16.12
+      run: |
+        sed -i '114s/.*/#define MBEDTLS_NO_UDBL_DIVISION/' include/mbedtls/config.h
+        mkdir orbis && cd orbis
+        cmake --toolchain ../../SDL-PS4/cmake/openorbis.cmake .. -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTING=FALSE -DENABLE_PROGRAMS=FALSE
+        make
+        cp -R ../include/mbedtls ${OO_PS4_TOOLCHAIN}/include/
+        cp library/libmbed*.a ${OO_PS4_TOOLCHAIN}/lib/
+
+    - name: Install mini18n
+      working-directory: mini18n
+      run: |
+        cmake --toolchain ../SDL-PS4/cmake/openorbis.cmake .
+        make mini18n-static
+        cp src/mini18n.h ${OO_PS4_TOOLCHAIN}/include/mini18n.h
+        cp src/libmini18n.a ${OO_PS4_TOOLCHAIN}/lib/libmini18n.a
+
+    - name: Install dbglogger
+      working-directory: dbglogger
+      run: make -f Makefile.PS4 install
+
+    - name: Install apollo-lib
+      working-directory: apollo-lib
+      run: make -f Makefile.PS4 install
+
+    - name: Install SQLite
+      working-directory: libSQLite-ps4
+      run: make install
+
+    - name: Install libun7zip
+      working-directory: libun7zip
+      run: make -f Makefile.PS4 install
+
+    - name: Install libunrar-ps3
+      working-directory: libunrar-ps3
+      run: make -f Makefile.PS4 install
+
+    - name: Install mini xml
+      working-directory: mxml/ps4
+      run: make install
+
+    - name: Install libjbc
+      working-directory: ps4-libjbc
+      run: make install
+
+    - name: Install libs3m
+      working-directory: s3mplay
+      run: make -f Makefile.ps4 install
+
+    # the library and the headers its build generates (SDL_config.h, SDL_revision.h)
+    - name: Cache SDL2
+      id: cache-sdl2
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ env.sdl_path }}/orbis/libSDL2.a
+          ${{ env.sdl_path }}/orbis/include
+        key: ${{ runner.os }}-sdl2-headers
+
+    - name: Install SDL2 library
+      if: steps.cache-sdl2.outputs.cache-hit != 'true'
+      working-directory: ${{ env.sdl_path }}
+      run: |
+        mkdir orbis && cd orbis
+        cmake --toolchain ../cmake/openorbis.cmake ..
+        make
+
+    - name: Cache curl
+      id: cache-curl
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.curl_path }}/orbis/lib/libcurl.a
+        key: ${{ runner.os }}-curl
+
+    - name: Install libcurl library
+      if: steps.cache-curl.outputs.cache-hit != 'true'
+      working-directory: ${{ env.curl_path }}
+      run: |
+        mkdir orbis && cd orbis
+        cmake --toolchain ../../../SDL-PS4/cmake/openorbis.cmake .. -DCMAKE_USE_MBEDTLS=1 -DUSE_UNIX_SOCKETS=0 -DENABLE_THREADED_RESOLVER=0 -DENABLE_IPV6=0
+        make libcurl
+
+    - name: Copy cached libraries
+      run: |
+        cp ${sdl_path}/orbis/libSDL2.a "${OO_PS4_TOOLCHAIN}/lib"
+        # SDL-PS4's headers (2.0.18) replace the toolchain's older SDL 2.0.9 ones
+        cp ${sdl_path}/include/*.h "${OO_PS4_TOOLCHAIN}/include/SDL2/"
+        cp ${sdl_path}/orbis/include/*.h "${OO_PS4_TOOLCHAIN}/include/SDL2/"
+        cp ${curl_path}/orbis/lib/libcurl.a "${OO_PS4_TOOLCHAIN}/lib"
+        cp -R ${curl_path}/include/curl "${OO_PS4_TOOLCHAIN}/include/"
+
+    - name: Rebrand recovery application as ZeroFlow
+      working-directory: apollo
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        from pathlib import Path
+        import re
+        root = Path(".")
+        # Keep the recovery engine and its proven app.db reconstruction code,
+        # but give this independently built package its own application identity.
+        replacements = [
+            ("APOL00004", "ZERO00001"),
+            ("IV0000-APOL00004_00-APOLLO0000000PS4", "IV0000-ZERO00001_00-ZEROFLOW000000PS4"),
+            ("Apollo Save Tool", "ZeroFlow Recovery"),
+            ('"APOLLO"', '"ZEROFLOW"'),
+            ("APOLLO_SETTING_PATH", "ZEROFLOW_SETTING_PATH"),
+            ("APOLLO_APP_PATH", "ZEROFLOW_APP_PATH"),
+        ]
+        for p in root.rglob("*"):
+            if not p.is_file() or p.suffix.lower() not in {
+                ".c", ".h", ".cpp", ".hpp", ".mk", ".txt", ".xml", ".json", ".md"
+            } and p.name != "Makefile":
+                continue
+            try:
+                s = p.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            old = s
+            for a, b in replacements:
+                s = s.replace(a, b)
+            if s != old:
+                p.write_text(s, encoding="utf-8")
+        m = Path("Makefile")
+        s = m.read_text()
+        s = re.sub(r"^TITLE\s*:=.*$", "TITLE       := ZeroFlow Recovery", s, flags=re.M)
+        s = re.sub(r"^TITLE_ID\s*:=.*$", "TITLE_ID    := ZERO00001", s, flags=re.M)
+        s = re.sub(r"^CONTENT_ID\s*:=.*$", "CONTENT_ID  := IV0000-ZERO00001_00-ZEROFLOW000000PS4", s, flags=re.M)
+        m.write_text(s)
+        print("ZeroFlow package identity configured.")
+        PY
+
+    - name: Build ZeroFlow recovery package
+      working-directory: apollo
+      run: |
+        set -euo pipefail
+        make
+        test -s IV0000-ZERO00001_00-ZEROFLOW000000PS4.pkg
+        mkdir -p ../output
+        cp IV0000-ZERO00001_00-ZEROFLOW000000PS4.pkg ../output/ZeroFlow-PS4-HEN-13.52.pkg
+        sha256sum ../output/ZeroFlow-PS4-HEN-13.52.pkg
+
+    - name: Upload ZeroFlow PKG
+      uses: actions/upload-artifact@v4
+      with:
+        name: ZeroFlow-PS4-HEN-13.52
+        path: output/ZeroFlow-PS4-HEN-13.52.pkg
+        if-no-files-found: error
+        retention-days: 14
