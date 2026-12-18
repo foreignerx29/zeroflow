@@ -123,7 +123,7 @@ jobs:
               depth = 0
               minimum = 0
               for line in source.splitlines():
-                  match = re.match(r"^\\s*#\\s*(if|ifdef|ifndef|endif)\\b", line)
+                  match = re.match(r"^\s*#\s*(if|ifdef|ifndef|endif)\b", line)
                   if not match:
                       continue
                   if match.group(1) == "endif":
@@ -134,14 +134,14 @@ jobs:
               return depth, minimum
           depth, minimum = counts(data)
           if minimum < 0:
-              data = ("#if 1\\n" * (-minimum)) + data
+              data = ("#if 1\n" * (-minimum)) + data
           depth, minimum = counts(data)
           if minimum < 0:
               raise SystemExit("Could not repair unmatched #endif directives in user_mem.h")
           if depth > 0:
-              data += ("\\n#endif\\n" * depth)
+              data += ("\n#endif\n" * depth)
           if "#include <cstddef>" not in data:
-              data = "#include <cstddef>\\n#include <new>\\n" + data
+              data = "#include <cstddef>\n#include <new>\n" + data
           header.write_text(data)
           final_depth, final_minimum = counts(data)
           if final_depth != 0 or final_minimum < 0:
