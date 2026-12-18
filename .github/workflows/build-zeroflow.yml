@@ -117,10 +117,34 @@ jobs:
           if not header.is_file():
               raise SystemExit(f"Required SDK header not found: {header}")
           data = header.read_text()
+          # The bundled SDK image has a malformed header: its closing #endif
+          # has no matching opening guard. Add the missing guard before compiling.
+          depth = 0
+          minimum = 0
+          for line in data.splitlines():
+              directive = line.lstrip()
+              if directive.startswith(("#if ", "#ifdef ", "#ifndef ")):
+                  depth += 1
+              elif directive.startswith("#endif"):
+                  depth -= 1
+                  minimum = min(minimum, depth)
+          if minimum < 0:
+              data = "#ifndef _USER_MEM_H\\n#define _USER_MEM_H\\n" + data
           additions = "#include <cstddef>\\n#include <new>\\n"
           if "#include <cstddef>" not in data:
-              header.write_text(additions + data)
-          print("Patched user_mem.h with the standard C++ declarations it uses.")
+              data = additions + data
+          header.write_text(data)
+          # Fail early if the preprocessor conditionals remain unbalanced.
+          depth = 0
+          for line in data.splitlines():
+              directive = line.lstrip()
+              if directive.startswith(("#if ", "#ifdef ", "#ifndef ")):
+                  depth += 1
+              elif directive.startswith("#endif"):
+                  depth -= 1
+          if depth != 0:
+              raise SystemExit(f"user_mem.h has unbalanced preprocessor guards: {depth}")
+          print("Repaired user_mem.h guard and added required C++ declarations.")
           PY
 
           make -C source/zeroflow-src/external/taglib -j2
