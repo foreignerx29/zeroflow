@@ -1,4 +1,4 @@
-# ZeroFlow 
+# ItemzFlow 
 
 ## Lead Developer (besides the obv)
 - [Masterzorag](https://twitter.com/Masterzorag)
@@ -101,34 +101,34 @@ or if your share name is /
 PC_IP
 ```
 
-## ZeroFlow Log
+## Itemzflow Log
 - If the app crashes or mentions "a FATAL Signal" send this log to us via the discord below or via GH Issues
-`/user/app/ZERO00001/logs/zeroflow_app.log`
+`/user/app/ITEM00001/logs/itemzflow_app.log`
 
 ## Daemon
 
-The itemz daemon is installed when you open the app for the first time at `/system/vsh/app/ZERO00002`
-it gets updated ONLY by ZeroFlow
+The itemz daemon is installed when you open the app for the first time at `/system/vsh/app/ITEM00002`
+it gets updated ONLY by Itemzflow
 
-The daemon folder is ONLY for internal use by the ZeroFlow devs
+The daemon folder is ONLY for internal use by the Itemzflow devs
 it is hash checked by the loader to ensure the daemon is always up to date with the PKG
 
 ## Dumper details
 
-- Dumper log is at `/user/app/ZERO00001/logs/zeroflow_dumper.log`
+- Dumper log is at `/user/app/ITEM00001/logs/if_dumper.log`
 - Dumper WILL ONLY dump to the first USB it finds (most likely USB0)
-- Dumper will try to use the same Language as ZeroFlow
+- Dumper will try to use the same Language as Itemzflow
 - If the dumper gets stuck on a file make SURE **both** discs and **ALL** Languages are installed if available **BEFORE** Dumping
-- If your dump has failed then provide us the log `/user/app/ZERO00001/logs/zeroflow_dumper.log` in our discord below
+- If your dump has failed then provide us the log `/user/app/ITEM00001/logs/if_dumper.log` in our discord below
 
 ## Languages
 
-- The ZeroFlow's Langs. repo is [HERE](https://github.com/LightningMods/ZeroFlow-Languages)
-- The ZeroFlow uses the PS4's System software Lang setting
+- The Itemzflow's Langs. repo is [HERE](https://github.com/LightningMods/Itemzflow-Languages)
+- The Itemzflow uses the PS4's System software Lang setting
 
 ## Themes
 
-- You can download custom themes released in the [ZeroFlow Themes Repo](https://github.com/LightningMods/itemzflow-themes)
+- You can download custom themes released in the [Itemzflow Themes Repo](https://github.com/LightningMods/itemzflow-themes)
 - You can also make your own custom themes by following these instructions.
 
 #### IMPORTANT the Theme files must HAVE the exact filename as listed below  
@@ -182,17 +182,17 @@ Shader=0
 
 | Service            | PS4 Path                                     |
 |--------------------|----------------------------------------------|
-| ZeroFlow main app | `/user/app/ZERO00001/logs/zeroflow_app.log` |
-| Dumper             | `/user/app/ZERO00001/logs/zeroflow_dumper.log`     |
-| Itemz Loader       | `/user/app/ZERO00001/logs/loader.log`        |
-| Itemz Daemon       | `/data/zeroflow_daemon/daemon.log`          |
-| libfuse            | `/data/zeroflow_daemon/libfuse.log`         |
+| Itemzflow main app | `/user/app/ITEM00001/logs/itemzflow_app.log` |
+| Dumper             | `/user/app/ITEM00001/logs/if_dumper.log`     |
+| Itemz Loader       | `/user/app/ITEM00001/logs/loader.log`        |
+| Itemz Daemon       | `/data/itemzflow_daemon/daemon.log`          |
+| libfuse            | `/data/itemzflow_daemon/libfuse.log`         |
 
 #### On USB (only on failure or crash) 
 
 | Service            | USB Path                                    |
 |--------------------|---------------------------------------------|
-| ZeroFlow main app | `/mnt/usb<USB_NUMBER>/itemzflow/crash.log`  |
+| Itemzflow main app | `/mnt/usb<USB_NUMBER>/itemzflow/crash.log`  |
 | Dumper             | `/mnt/usb<USB_NUMBER>/itemzflow/dumper.log` |
 | Itemz Loader       | `/mnt/usb<USB_NUMBER>/itemzflow/loader.log` |
 | Itemz Daemon       | `/mnt/usb<USB_NUMBER>/itemzflow/daemon.log` |
@@ -211,7 +211,7 @@ Custom Game Patches for PlayStation 4 Games.
 
 ### Easy Installation
 - Patches can be configured, install/update via:
-  - [ZeroFlow Game Manager](https://pkg-zone.com/details/ZERO00001)
+  - [Itemzflow Game Manager](https://pkg-zone.com/details/ITEM00001)
   - [PS4 Cheat Manager](https://pkg-zone.com/details/CHTM00777)
 - Run your game.
 
