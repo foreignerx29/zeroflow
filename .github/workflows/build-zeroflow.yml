@@ -140,8 +140,11 @@ jobs:
               raise SystemExit("Could not repair unmatched #endif directives in user_mem.h")
           if depth > 0:
               data += ("\n#endif\n" * depth)
-          if "#include <cstddef>" not in data:
-              data = "#include <cstddef>\n#include <new>\n" + data
+          # The SDK header is included by both C and C++ translation units.
+          # Keep C++ standard-library headers out of C compilation.
+          data = data.replace("#include <cstddef>", "#ifdef __cplusplus\n#include <cstddef>\n#include <new>\n#endif")
+          data = data.replace("#include <new>", "")
+          data = data.replace("#ifdef __cplusplus\n\n#endif", "")
           header.write_text(data)
           final_depth, final_minimum = counts(data)
           if final_depth != 0 or final_minimum < 0:
