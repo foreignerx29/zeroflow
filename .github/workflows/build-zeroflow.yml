@@ -110,6 +110,19 @@ jobs:
           export ORBISDEV=/usr/local/orbisdev
           export PATH="$ORBISDEV/bin:$PATH"
 
+          # Fix missing standard C++ includes in the OrbisDev user_mem.h SDK header.
+          python3 - <<'PY'
+          from pathlib import Path
+          header = Path("/usr/local/orbisdev/usr/include/user_mem.h")
+          if not header.is_file():
+              raise SystemExit(f"Required SDK header not found: {header}")
+          data = header.read_text()
+          additions = "#include <cstddef>\\n#include <new>\\n"
+          if "#include <cstddef>" not in data:
+              header.write_text(additions + data)
+          print("Patched user_mem.h with the standard C++ declarations it uses.")
+          PY
+
           make -C source/zeroflow-src/external/taglib -j2
           make -C source/zeroflow-src/external/taglib install
           make -C source/zeroflow-src/external/libdumper -j2
