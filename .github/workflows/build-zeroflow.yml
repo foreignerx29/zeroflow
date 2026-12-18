@@ -14,27 +14,37 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    container:
+      image: orbisdev/orbisdev:latest
     timeout-minutes: 90
     steps:
-      - name: Download ItemzFlow 1.09 source
+      - name: Install build utilities
+        shell: sh
+        run: |
+          apk add --no-cache bash curl unzip python3 make python2
+
+      - name: Download ItemzFlow source
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p source
-          curl -fL --retry 3 https://codeload.github.com/LightningMods/Itemzflow/zip/refs/tags/PS4-1.09 -o /tmp/itemzflow.zip
+          curl -fL --retry 3 https://codeload.github.com/LightningMods/Itemzflow/zip/refs/heads/main -o /tmp/itemzflow.zip
           unzip -q /tmp/itemzflow.zip -d source
-          mv source/Itemzflow-PS4-1.09 source/zeroflow-src
+          src="$(find source -mindepth 1 -maxdepth 1 -type d -name 'Itemzflow-*' -print -quit)"
+          test -n "$src"
+          mv "$src" source/zeroflow-src
 
       - name: Rebrand source as ZeroFlow
-        shell: python
+        shell: bash
         run: |
+          set -euo pipefail
+          python3 - <<'PY'
           from pathlib import Path
 
           root = Path("source/zeroflow-src")
           if not root.is_dir():
               raise SystemExit("Source folder was not found")
 
-          # Keep all fixed-width binary metadata fields the same length.
           ids = [
               (b"ITEM00001", b"ZERO00001"),
               (b"ITEM00002", b"ZERO00002"),
@@ -68,8 +78,6 @@ jobs:
                   path.write_bytes(data)
                   changed += 1
 
-          # SFO is a binary fixed-width format. Pad the shorter new title
-          # rather than shifting its internal offsets.
           sfo = root / "App-Media-Assets" / "sce_sys" / "param.sfo"
           raw = sfo.read_bytes()
           raw = raw.replace(b"Itemzflow Game Manager", b"ZeroFlow Game Manager ")
@@ -82,43 +90,35 @@ jobs:
           ):
               if required not in raw:
                   raise SystemExit(f"Missing ZeroFlow SFO metadata: {required!r}")
-          print(f"Rebranded {changed} source files and updated fixed-width SFO metadata.")
+          print(f"Rebranded {changed} source files.")
+          PY
 
-      - name: Build all ZeroFlow components and package
+      - name: Build libraries, loader, daemon, application and PKG
         shell: bash
         run: |
           set -euo pipefail
-          docker pull orbisdev/orbisdev:latest
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE/source/zeroflow-src:/work" \
-            -w /work \
-            orbisdev/orbisdev:latest \
-            sh -lc '
-              set -eu
-              apk add --no-cache make python2 bash
-              export ORBISDEV=/usr/local/orbisdev
-              export PATH="$ORBISDEV/bin:$PATH"
+          export ORBISDEV=/usr/local/orbisdev
+          export PATH="$ORBISDEV/bin:$PATH"
 
-              make -C external/taglib -j2
-              make -C external/taglib install
-              make -C external/libdumper -j2
-              make -C external/libdumper install
-              make -C external/libfuse -j2
-              make -C external/libfuse install
+          make -C source/zeroflow-src/external/taglib -j2
+          make -C source/zeroflow-src/external/taglib install
+          make -C source/zeroflow-src/external/libdumper -j2
+          make -C source/zeroflow-src/external/libdumper install
+          make -C source/zeroflow-src/external/libfuse -j2
+          make -C source/zeroflow-src/external/libfuse install
 
-              make -C itemz-loader -j2
-              make -C itemz-loader oelf
-              make -C itemz-loader eboot
+          make -C source/zeroflow-src/itemz-loader -j2
+          make -C source/zeroflow-src/itemz-loader oelf
+          make -C source/zeroflow-src/itemz-loader eboot
 
-              make -C itemz-daemon -j2
-              make -C itemz-daemon oelf
-              make -C itemz-daemon eboot
+          make -C source/zeroflow-src/itemz-daemon -j2
+          make -C source/zeroflow-src/itemz-daemon oelf
+          make -C source/zeroflow-src/itemz-daemon eboot
 
-              make -C itemzflow -j2
-              make -C itemzflow oelf
-              make -C itemzflow eboot
-              make -C itemzflow pkg_build
-            '
+          make -C source/zeroflow-src/itemzflow -j2
+          make -C source/zeroflow-src/itemzflow oelf
+          make -C source/zeroflow-src/itemzflow eboot
+          make -C source/zeroflow-src/itemzflow pkg_build
 
       - name: Verify generated PKG
         shell: bash
